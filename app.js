@@ -79,7 +79,7 @@ const shareTag = x => shared(x) ? `<span class="tag">♡ вместе с ${esc(n
 const planCard = p => `<div class="card item row ${p.done ? 'done' : ''}">
   <input type="checkbox" data-done="plans" data-id="${p.id}" ${p.done ? 'checked' : ''} aria-label="Выполнено">
   <div class="grow"><button class="title" data-act="plan" data-id="${p.id}">${esc(p.title)}</button>
-  <div class="mute">${human(p.date)}${p.time ? ' · ' + p.time.slice(0,5) : ''}${p.remind_at ? ' · 🔔' : ''}</div>
+  <div class="mute">${human(p.date)}${p.time ? ' · ' + p.time.slice(0,5) : ''}${p.remind_at ? ' · с напоминанием' : ''}</div>
   ${p.note ? `<div>${esc(p.note)}</div>` : ''}${shareTag(p)}</div></div>`;
 
 const wishCard = w => `<div class="card item ${w.done ? 'done' : ''}">
@@ -149,14 +149,17 @@ function profile() {
   <label>Ник<input name="nick" maxlength="40" value="${esc(p.nick)}"></label>
   <label>О себе<textarea name="bio" maxlength="300" rows="3">${esc(p.bio)}</textarea></label>
   <button class="main">Сохранить</button></form>
-  <button class="soft" data-act="push">🔔 Включить уведомления</button> <button class="plain" data-act="logout">Выйти</button>`;
+  <button class="soft" data-act="push">Включить уведомления</button> <button class="plain" data-act="logout">Выйти</button>`;
 }
 
 function render() {
   const views = { calendar, plans, wishlist, together, friends, profile };
-  const tabs = [['calendar','📅','Календарь'],['plans','📝','Планы'],['wishlist','🎁','Wishlist'],['together','💞','Двое'],['friends','👭','Друзья'],['profile','🌸','Профиль']];
+  const tabs = [['calendar','Календарь'],['plans','Планы'],['wishlist','Wishlist'],['together','Двое'],['friends','Друзья'],['profile','Профиль']];
   const incoming = S.friends.some(f => f.status === 'pending' && f.to_id === me);
-  app.innerHTML = `<main class="wrap">${views[tab]()}</main><nav>${tabs.map(([k,i,t]) => `<button class="${k === tab ? 'on' : ''}" data-act="tab" data-tab="${k}"><span>${i}</span>${t}${k === 'friends' && incoming ? ' •' : ''}</button>`).join('')}</nav>`;
+  app.innerHTML = `<header><button class="burger" data-act="menu"><i></i>Меню${incoming ? ' •' : ''}</button></header>
+  <div class="shade" data-act="menu"></div>
+  <nav><div class="brand">Двое</div>${tabs.map(([k,n]) => `<button class="${k === tab ? 'on' : ''}" data-act="tab" data-tab="${k}">${n}${k === 'friends' && incoming ? ' •' : ''}</button>`).join('')}</nav>
+  <main class="wrap">${views[tab]()}</main>`;
   if ($('#partner')) $('#partner').onchange = e => { partner = e.target.value; render(); };
   if ($('#find')) $('#find').onsubmit = addFriend;
   if ($('#pf')) $('#pf').onsubmit = saveProfile;
@@ -167,7 +170,7 @@ async function addFriend(e) {
   const u = new FormData(e.target).get('u').trim().replace(/^@/, '');
   const [found] = await run(db.rpc('find_user', { u }));
   if (!found) return toast('Такого username нет');
-  if (found.id === me) return toast('Это же ты 🙂');
+  if (found.id === me) return toast('Это же твой username');
   if (S.friends.some(f => other(f) === found.id)) return toast('Заявка или дружба уже есть');
   await run(db.from('friendships').insert({ from_id:me, to_id:found.id }));
   toast('Заявка отправлена'); await load(); render();
@@ -246,12 +249,14 @@ async function enablePush() {
   const key = Uint8Array.from(atob(VAPID_PUBLIC.replace(/-/g,'+').replace(/_/g,'/')), c => c.charCodeAt(0));
   const sub = (await reg.pushManager.subscribe({ userVisibleOnly:true, applicationServerKey:key })).toJSON();
   await run(db.rpc('save_push', { e:sub.endpoint, k:sub.keys.p256dh, a:sub.keys.auth }));
-  toast('Уведомления включены 🔔');
+  toast('Уведомления включены');
 }
 
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const { act, id } = b.dataset;
+  if (act === 'menu') return document.body.classList.toggle('menu');
+  if (act === 'tab' || act === 'logout') document.body.classList.remove('menu');
   if (act === 'switch') { signup = !signup; return authScreen(); }
   if (act === 'plan' || act === 'wish') return edit(act, id);
   if (act === 'push') return enablePush().catch(err => toast('Не получилось: ' + err.message));
