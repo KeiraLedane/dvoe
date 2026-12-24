@@ -10,8 +10,11 @@ const human = s => new Date(s + 'T12:00').toLocaleDateString('ru-RU', { day:'num
 const toast = m => { const t = $('#toast'); (dlg.open ? dlg : document.body).append(t); t.textContent = m; t.style.display = 'block'; clearTimeout(t.h); t.h = setTimeout(() => t.style.display = 'none', 4000); };
 const run = async q => { const { data, error } = await q; if (error) { toast('Не получилось: ' + error.message); throw error; } return data; };
 
-let db, me, tab = 'calendar', month = new Date(), day = iso(new Date()), partner = null, signup = false;
-let S = { profile:{}, people:{}, friends:[], plans:[], wishes:[], photos:{} };
+let db, me, tab = 'calendar', month = new Date(), day = iso(new Date()), partner = null, signup = false, section = null, sub = 'mine', draft = '', waiting = false;
+const SECTIONS = { food:'Вкусно покушать', walk:'Атмосферно погулять' };
+const CHAT_FN = 'chat'; // имя функции в Supabase
+let chats = { food:[], walk:[] };
+let S = { profile:{}, people:{}, friends:[], plans:[], wishes:[], places:[], photos:{} };
 
 if (SUPABASE_URL.includes('ВСТАВЬ')) {
   app.innerHTML = '<div class="auth center"><div class="logo">Двое</div><div class="card">Почти готово! Впиши ключи Supabase в файл <b>config.js</b> (смотри инструкцию).</div></div>';
@@ -21,8 +24,8 @@ if (SUPABASE_URL.includes('ВСТАВЬ')) {
   db.auth.onAuthStateChange((_e, session) => setTimeout(async () => {
     const id = session?.user.id;
     if (id === me && app.innerHTML) return;
-    me = id; partner = null; tab = 'calendar'; dlg.close();
-    S = { profile:{}, people:{}, friends:[], plans:[], wishes:[], photos:{} };
+    me = id; partner = null; tab = 'calendar'; section = null; draft = ''; chats = { food:[], walk:[] }; dlg.close();
+    S = { profile:{}, people:{}, friends:[], plans:[], wishes:[], places:[], photos:{} };
     if (me) { await load(); render(); } else authScreen();
   }));
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
@@ -31,7 +34,7 @@ if (SUPABASE_URL.includes('ВСТАВЬ')) {
 
 async function refresh() {
   // не перерисовываем, пока человек что-то вводит или выбрал фото
-  const busy = () => dlg.open || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || tab === 'profile';
+  const busy = () => dlg.open || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || tab === 'profile' || (tab === 'places' && sub === 'chat');
   if (!me || busy()) return;
   await load(); if (!busy()) render();
 }
@@ -43,6 +46,9 @@ async function load() {
     run(db.from('wishes').select().order('created_at', { ascending:false }))]);
   const people = Object.fromEntries(profiles.map(p => [p.id, p]));
   S = { ...S, people, profile: people[me] || {}, friends, plans, wishes };
+  // отдельно, чтобы приложение работало и до создания новой таблицы
+  const { data: places } = await db.from('places').select().order('created_at', { ascending:false });
+  S.places = places || [];
   const need = wishes.map(w => w.photo_path).filter(p => p && !(S.photos[p]?.until > Date.now()));
   if (need.length) {
     const { data } = await db.storage.from('wishes').createSignedUrls(need, 3600);
@@ -80,7 +86,7 @@ const planCard = p => `<div class="card item row ${p.done ? 'done' : ''}">
   <input type="checkbox" data-done="plans" data-id="${p.id}" ${p.done ? 'checked' : ''} aria-label="Выполнено">
   <div class="grow"><button class="title" data-act="plan" data-id="${p.id}">${esc(p.title)}</button>
   <div class="mute">${human(p.date)}${p.time ? ' · ' + p.time.slice(0,5) : ''}${p.remind_at ? ' · с напоминанием' : ''}</div>
-  ${p.note ? `<div>${esc(p.note)}</div>` : ''}${shareTag(p)}</div></div>`;
+  ${p.note ? `<div style="white-space:pre-line">${esc(p.note)}</div>` : ''}${shareTag(p)}</div></div>`;
 
 const wishCard = w => `<div class="card item ${w.done ? 'done' : ''}">
   ${S.photos[w.photo_path] ? `<img class="photo" src="${esc(S.photos[w.photo_path].url)}" alt="">` : ''}
@@ -88,6 +94,17 @@ const wishCard = w => `<div class="card item ${w.done ? 'done' : ''}">
   ${w.note ? `<div class="mute">${esc(w.note)}</div>` : ''}
   ${/^https?:\/\//i.test(w.link || '') ? `<div><a href="${esc(w.link)}" target="_blank" rel="noopener noreferrer">Открыть ссылку ↗</a></div>` : ''}
   ${shareTag(w)}<label class="row"><input type="checkbox" data-done="wishes" data-id="${w.id}" ${w.done ? 'checked' : ''}>исполнено</label></div>`;
+
+const placeCard = x => `<div class="card item ${x.done ? 'done' : ''}">
+  <button class="title" data-act="place" data-id="${x.id}">${esc(x.title)}</button>
+  ${x.date ? `<div class="mute">${human(x.date)}${x.time ? ' · ' + x.time.slice(0,5) : ''}</div>` : ''}
+  ${x.address ? `<div><a href="https://yandex.ru/maps/?text=${encodeURIComponent(x.address)}" target="_blank" rel="noopener noreferrer">${esc(x.address)}</a></div>` : ''}
+  ${x.price ? `<div>Стоимость: ${esc(x.price)}</div>` : ''}
+  ${x.route ? `<div style="white-space:pre-line">Маршрут:\n${esc(x.route)}</div>` : ''}
+  ${x.note ? `<div class="mute">${esc(x.note)}</div>` : ''}
+  ${/^https?:\/\//i.test(x.link || '') ? `<div><a href="${esc(x.link)}" target="_blank" rel="noopener noreferrer">Открыть ссылку ↗</a></div>` : ''}
+  ${shareTag(x)}<div style="margin-top:8px"><button class="soft" data-act="toplan" data-id="${x.id}">Добавить в планы</button></div>
+  <label class="row"><input type="checkbox" data-done="places" data-id="${x.id}" ${x.done ? 'checked' : ''}>уже были</label></div>`;
 
 const list = (items, fn, empty) => items.length ? items.map(fn).join('') : `<p class="mute">${empty}</p>`;
 
@@ -120,6 +137,64 @@ function wishlist() {
   <div class="grid">${list(S.wishes.filter(w => w.owner_id === me), wishCard, 'Здесь будут твои хотелки')}</div>`;
 }
 
+function events() {
+  return `<div class="head"><h1>Мероприятия</h1><button class="main" data-act="place">+ Добавить</button></div>
+  <div class="grid">${list(S.places.filter(x => x.kind === 'event'), placeCard, 'Сюда можно записать, куда хочется попасть')}</div>`;
+}
+
+function places() {
+  if (!section) return `<h1>Куда сходить</h1><div class="submenu">${Object.entries(SECTIONS).map(([k,n]) => `<button data-act="section" data-section="${k}">${n}<span>›</span></button>`).join('')}</div>`;
+  const head = `<button class="back" data-act="section" data-section="">‹ Куда сходить</button><h2>${SECTIONS[section]}</h2>
+  <div class="sub">${[['mine','Мои места'],['chat','Чатик']].map(([k,n]) => `<button class="${k === sub ? 'on' : ''}" data-act="sub" data-sub="${k}" aria-pressed="${k === sub}">${n}</button>`).join('')}</div>`;
+  if (sub === 'chat') return head + chatView();
+  // старые записи из «Эстетичных локаций» показываем в прогулках
+  const items = S.places.filter(x => x.kind === section || (section === 'walk' && x.kind === 'look'));
+  return `${head}<button class="main" data-act="place">+ Место</button><div class="grid" style="margin-top:14px">${list(items, placeCard, 'Здесь пока пусто')}</div>`;
+}
+
+function chatView() {
+  const hello = section === 'food' ? 'Привет! Подскажу, где вкусно поесть. В каком ты городе и чего хочется?' : 'Привет! Придумаю прогулку. Где гуляем и какое настроение?';
+  const msgs = chats[section].map((m, i) => m.role === 'user' ? `<div class="msg me">${esc(m.text)}</div>`
+    : `<div class="msg ai">${esc(m.text)}${(m.options || []).map((o, j) => `<div class="opt"><b>${esc(o.title)}</b>
+      <div class="mute">${[o.address, o.price, o.route && 'Маршрут: ' + o.route, o.note].filter(Boolean).map(esc).join('<br>')}</div>
+      <a href="https://yandex.ru/maps/?text=${encodeURIComponent(o.title + ' ' + o.address)}" target="_blank" rel="noopener noreferrer">Проверить на карте ↗</a><br>
+      <button data-act="keep" data-i="${i}" data-j="${j}" ${o.saved ? 'disabled' : ''}>${o.saved ? 'Сохранено' : 'Сохранить в мои места'}</button></div>`).join('')}</div>`).join('');
+  return `<div class="msg ai">${hello}</div>
+  ${section === 'walk' ? `<div class="chips">${['Романтично','Красивые виды','Бесплатно'].map(c => `<button data-act="chip">${c}</button>`).join('')}</div>` : ''}
+  ${msgs}${waiting ? '<div class="msg ai">Думаю…</div>' : ''}
+  <p class="mute">Нейросеть может ошибаться: проверяй адрес и цену.</p>
+  <form class="send" id="chat"><input name="q" maxlength="500" placeholder="Напиши, чего хочется…" value="${esc(draft)}" autocomplete="off"><button ${waiting ? 'disabled' : ''}>Отправить</button></form>`;
+}
+
+async function ask(text) {
+  text = text.trim();
+  if (!text || waiting) return;
+  const kind = section, log = chats[kind];
+  log.push({ role:'user', text });
+  draft = ''; waiting = true; render(); scrollTo(0, document.body.scrollHeight);
+  const messages = log.filter(m => !m.failed).map(m => ({ role:m.role, content: m.text + (m.options?.length ? ' Варианты: ' + m.options.map(o => o.title).join(', ') : '') }));
+  let answer;
+  try {
+    const { data, error } = await db.functions.invoke(CHAT_FN, { body:{ kind, messages } });
+    if (error) throw new Error((await error.context?.json?.().catch(() => null))?.error || error.message);
+    answer = { role:'assistant', text:data.reply, options:data.options };
+  } catch (err) {
+    answer = { role:'assistant', text:'Не получилось ответить: ' + err.message, failed:true };
+  }
+  log.push(answer); waiting = false;
+  if (me && tab === 'places') { render(); scrollTo(0, document.body.scrollHeight); }
+}
+
+async function keep(i, j) {
+  const o = chats[section][i].options[j];
+  if (o.saved) return;
+  o.saved = true;
+  const { title, address, price, route, note } = o;
+  try { await run(db.from('places').insert({ kind:section, title, address, price, route, note })); }
+  catch (err) { o.saved = false; throw err; }
+  toast('Сохранено в мои места'); await load(); render();
+}
+
 function together() {
   const m = mates();
   if (!m.length) return '<h1>Двое</h1><div class="card">Сначала добавь друга во вкладке «Друзья», и здесь появятся общие планы и хотелки.</div>';
@@ -127,7 +202,8 @@ function together() {
   const mine = x => shared(x) && [x.owner_id, x.shared_with].includes(partner);
   return `<h1>Двое ♡</h1><select id="partner" aria-label="С кем">${m.map(id => `<option value="${id}" ${id === partner ? 'selected' : ''}>Я и ${esc(name(id))}</option>`).join('')}</select>
   <div class="head" style="margin-top:20px"><h2>Общие планы</h2><button class="main" data-act="plan">+ План</button></div>${list(S.plans.filter(mine), planCard, 'Общих планов пока нет')}
-  <div class="head" style="margin-top:20px"><h2>Общие хотелки</h2><button class="main" data-act="wish">+ Хотелка</button></div><div class="grid">${list(S.wishes.filter(mine), wishCard, 'Общих хотелок пока нет')}</div>`;
+  <div class="head" style="margin-top:20px"><h2>Общие хотелки</h2><button class="main" data-act="wish">+ Хотелка</button></div><div class="grid">${list(S.wishes.filter(mine), wishCard, 'Общих хотелок пока нет')}</div>
+  <h2>Общие места и мероприятия</h2><div class="grid">${list(S.places.filter(mine), placeCard, 'Поделитесь местом из вкладок «Куда сходить» или «Мероприятия»')}</div>`;
 }
 
 const person = (f, buttons) => `<div class="card row">${ava(S.people[other(f)])}<div class="grow"><b>${esc(name(other(f)))}</b><div class="mute">@${esc(S.people[other(f)]?.username)}</div>${f.status === 'accepted' ? `<div>${esc(S.people[other(f)]?.bio)}</div>` : ''}</div>${buttons}</div>`;
@@ -153,8 +229,8 @@ function profile() {
 }
 
 function render() {
-  const views = { calendar, plans, wishlist, together, friends, profile };
-  const tabs = [['calendar','Календарь'],['plans','Планы'],['wishlist','Wishlist'],['together','Двое'],['friends','Друзья'],['profile','Профиль']];
+  const views = { calendar, plans, wishlist, events, places, together, friends, profile };
+  const tabs = [['calendar','Календарь'],['plans','Планы'],['wishlist','Wishlist'],['events','Мероприятия'],['places','Куда сходить'],['together','Двое'],['friends','Друзья'],['profile','Профиль']];
   const incoming = S.friends.some(f => f.status === 'pending' && f.to_id === me);
   app.innerHTML = `<header><button class="burger" data-act="menu"><i></i>Меню${incoming ? ' •' : ''}</button></header>
   <div class="shade" data-act="menu"></div>
@@ -163,6 +239,10 @@ function render() {
   if ($('#partner')) $('#partner').onchange = e => { partner = e.target.value; render(); };
   if ($('#find')) $('#find').onsubmit = addFriend;
   if ($('#pf')) $('#pf').onsubmit = saveProfile;
+  if ($('#chat')) {
+    $('#chat input').oninput = e => draft = e.target.value;
+    $('#chat').onsubmit = e => { e.preventDefault(); ask(draft); };
+  }
 }
 
 async function addFriend(e) {
@@ -197,17 +277,32 @@ async function saveProfile(e) {
   await load(); render(); toast('Сохранено');
 }
 
-function edit(kind, id) {
-  const table = kind === 'plan' ? 'plans' : 'wishes';
-  const x = S[table].find(i => i.id === id) || { owner_id:me, date: tab === 'calendar' ? day : iso(new Date()), shared_with: tab === 'together' ? partner : null };
+function toPlan(id) {
+  const x = S.places.find(i => i.id === id);
+  if (!x) return;
+  const note = [x.address && 'Адрес: ' + x.address, x.price && 'Стоимость: ' + x.price, x.route && 'Маршрут: ' + x.route, x.link, x.note].filter(Boolean).join('\n');
+  const friend = shared(x) ? (x.owner_id === me ? x.shared_with : x.owner_id) : null;
+  edit('plan', null, { owner_id:me, title:x.title, note, date:x.date || iso(new Date()), time:x.time, shared_with:friend });
+}
+
+function edit(kind, id, preset) {
+  const table = { plan:'plans', wish:'wishes', place:'places' }[kind];
+  const found = S[table].find(i => i.id === id);
+  const placeKind = found?.kind || (tab === 'events' ? 'event' : section);
+  const x = found || preset || { owner_id:me, date: kind === 'place' ? '' : tab === 'calendar' ? day : iso(new Date()), shared_with: tab === 'together' ? partner : null };
   const own = x.owner_id === me;
   const lead = x.remind_at ? Math.round((new Date(`${x.date}T${x.time || '09:00'}`) - new Date(x.remind_at)) / 60000) : '';
   const opts = [['','Без напоминания'],[0,'В момент события'],[10,'За 10 минут'],[60,'За час'],[1440,'За день']];
   if (lead !== '' && !opts.some(o => o[0] === lead)) opts.push([lead, `За ${lead} мин`]);
-  dlg.innerHTML = `<form><h3>${id ? 'Изменить' : kind === 'plan' ? 'Новый план' : 'Новая хотелка'}</h3>
+  dlg.innerHTML = `<form><h3>${id ? 'Изменить' : { plan:'Новый план', wish:'Новая хотелка', place: placeKind === 'event' ? 'Новое мероприятие' : 'Новое место' }[kind]}</h3>
   <label>Название<input name="title" required maxlength="120" value="${esc(x.title)}"></label>
   ${kind === 'plan' ? `<div class="row"><label class="grow">Дата<input type="date" name="date" required value="${x.date}"></label><label class="grow">Время<input type="time" name="time" value="${x.time?.slice(0,5) || ''}"></label></div>
   <label>Напоминание (без времени отсчёт от 09:00)<select name="lead">${opts.map(([v,t]) => `<option value="${v}" ${v === lead ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`
+  : kind === 'place' ? `<label>Адрес<input name="address" maxlength="300" value="${esc(x.address)}"></label>
+  <label>Стоимость (если есть)<input name="price" maxlength="60" value="${esc(x.price)}"></label>
+  ${placeKind === 'event' ? `<div class="row"><label class="grow">Дата<input type="date" name="date" value="${x.date || ''}"></label><label class="grow">Время<input type="time" name="time" value="${x.time?.slice(0,5) || ''}"></label></div>` : ''}
+  ${placeKind === 'walk' ? `<label>Маршрут (по пунктам)<textarea name="route" rows="3">${esc(x.route)}</textarea></label>` : ''}
+  <label>Ссылка (если есть)<input name="link" type="url" placeholder="https://" value="${esc(x.link)}"></label>`
   : `<label>Ссылка (если есть)<input name="link" type="url" placeholder="https://" value="${esc(x.link)}"></label><label>Фото<input type="file" name="photo" accept="image/*"></label>`}
   <label>Заметка<textarea name="note" rows="2">${esc(x.note)}</textarea></label>
   ${own ? `<label>Поделиться<select name="shared_with"><option value="">Только я</option>${mates().map(m => `<option value="${m}" ${x.shared_with === m ? 'selected' : ''}>Вместе с ${esc(name(m))}</option>`).join('')}</select></label>` : ''}
@@ -233,10 +328,17 @@ function edit(kind, id) {
       } else {
         row.link = f.get('link').trim() || null;
         if (row.link && !/^https?:\/\//i.test(row.link)) return toast('Ссылка должна начинаться с http');
-        if (f.get('photo')?.size) row.photo_path = await upload('wishes', f.get('photo'));
+        if (kind === 'wish' && f.get('photo')?.size) row.photo_path = await upload('wishes', f.get('photo'));
+        if (kind === 'place') {
+          row.kind = placeKind;
+          row.address = f.get('address').trim(); row.price = f.get('price').trim();
+          if (f.has('route')) row.route = f.get('route').trim();
+          if (f.has('date')) { row.date = f.get('date') || null; row.time = f.get('time') || null; }
+        }
       }
       await run(id ? db.from(table).update(row).eq('id', id) : db.from(table).insert(row));
       dlg.close(); await load(); render();
+      if (preset) toast('Добавлено в планы');
     } finally { btn.disabled = false; }
   };
   dlg.showModal();
@@ -258,14 +360,19 @@ document.addEventListener('click', async e => {
   if (act === 'menu') return document.body.classList.toggle('menu');
   if (act === 'tab' || act === 'logout') document.body.classList.remove('menu');
   if (act === 'switch') { signup = !signup; return authScreen(); }
-  if (act === 'plan' || act === 'wish') return edit(act, id);
+  if (act === 'plan' || act === 'wish' || act === 'place') return edit(act, id);
+  if (act === 'toplan') return toPlan(id);
+  if (act === 'section') { section = b.dataset.section || null; sub = 'mine'; draft = ''; }
+  if (act === 'sub') sub = b.dataset.sub;
+  if (act === 'chip') return ask(b.textContent);
+  if (act === 'keep') return keep(+b.dataset.i, +b.dataset.j);
   if (act === 'push') return enablePush().catch(err => toast('Не получилось: ' + err.message));
   if (act === 'logout') {
     const sub = await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription();
     if (sub) { await db.from('push_subscriptions').delete().eq('endpoint', sub.endpoint); await sub.unsubscribe(); }
     return db.auth.signOut();
   }
-  if (act === 'tab') { tab = b.dataset.tab; await load(); }
+  if (act === 'tab') { tab = b.dataset.tab; section = null; await load(); }
   if (act === 'day') day = b.dataset.day;
   if (act === 'month') month = new Date(month.getFullYear(), month.getMonth() + Number(b.dataset.step), 1);
   if (act === 'accept') { await run(db.from('friendships').update({ status:'accepted' }).eq('id', id)); await load(); }

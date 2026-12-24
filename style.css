@@ -83,3 +83,16 @@ nav button{color:#333b17}nav button:hover{background:#ffffff59}nav button.on{bac
 .head:has([data-act=month]){flex-wrap:nowrap}.head:has([data-act=month]) h1{font-size:clamp(22px,7vw,30px);white-space:nowrap}
 /* названия вкладок пожирнее */
 nav button{font-weight:900;font-size:19px}h1,h2,h3,.brand,.logo{-webkit-text-stroke:.7px currentColor}
+/* «Куда сходить» и чатик */
+.submenu{display:flex;flex-direction:column;gap:6px;background:var(--leaf);padding:14px;border-radius:28px}
+.submenu button{display:flex;justify-content:space-between;align-items:center;background:none;color:#333b17;text-align:left;padding:18px;border-radius:16px;font-size:19px;font-weight:900}
+.submenu button:hover,.submenu button:active{background:#fffaf0}
+.back{background:none;padding:6px 0;color:var(--mute)}.wrap h2{margin-top:4px}
+.sub{display:flex;background:#ffdbe5;border-radius:999px;padding:4px;margin-bottom:14px}.sub button{flex:1;background:none}.sub button.on{background:#fffaf0}
+.msg{width:fit-content;max-width:86%;padding:10px 14px;border-radius:18px;margin:8px 0;white-space:pre-line;overflow-wrap:anywhere}
+.msg.ai{background:#fff;border:2px solid #f6ccd8;border-bottom-left-radius:4px}.msg.me{background:var(--pist);margin-left:auto;border-bottom-right-radius:4px}
+.opt{white-space:normal;margin-top:8px;padding-top:8px;border-top:2px dashed #f6ccd8}.opt a{color:#b8476f;font-weight:800;font-size:14px}.opt button{background:var(--peach);padding:6px 12px;font-size:13px;margin-top:6px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.chips button{background:#fff;border:2px solid var(--pist);font-size:13px;padding:5px 12px}
+.send{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:#fffaf0;z-index:1}
+.send button{background:var(--leaf)}.wrap:has(.send){padding-bottom:110px}
+@media(min-width:760px){.send{left:240px}}
