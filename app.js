@@ -10,7 +10,11 @@ const human = s => new Date(s + 'T12:00').toLocaleDateString('ru-RU', { day:'num
 const toast = m => { const t = $('#toast'); (dlg.open ? dlg : document.body).append(t); t.textContent = m; t.style.display = 'block'; clearTimeout(t.h); t.h = setTimeout(() => t.style.display = 'none', 4000); };
 const run = async q => { const { data, error } = await q; if (error) { toast('Не получилось: ' + error.message); throw error; } return data; };
 
+// пришли по ссылке из письма для сброса пароля
+let recovery = location.hash.includes('type=recovery');
+const linkFailed = location.hash.includes('error_code=');
 let db, me, tab = 'calendar', month = new Date(), day = iso(new Date()), partner = null, signup = false, section = null;
+let viewing = null; // чей профиль открыт
 const SECTIONS = { food:'Вкусно покушать', walk:'Маршруты' };
 const points = x => String(x.route || '').split('\n').map(s => s.trim()).filter(Boolean);
 let S = { profile:{}, people:{}, friends:[], plans:[], wishes:[], places:[], photos:{} };
@@ -20,13 +24,17 @@ if (SUPABASE_URL.includes('ВСТАВЬ')) {
 } else {
   db = createClient(SUPABASE_URL, SUPABASE_KEY);
   navigator.serviceWorker?.register('sw.js');
-  db.auth.onAuthStateChange((_e, session) => setTimeout(async () => {
+  db.auth.onAuthStateChange((event, session) => setTimeout(async () => {
     const id = session?.user.id;
+    if (event === 'PASSWORD_RECOVERY') recovery = true;
+    if (recovery && id) { me = id; if (!$('#np')) newPasswordScreen(); return; }
+    if (!id) recovery = false;
     if (id === me && app.innerHTML) return;
-    me = id; partner = null; tab = 'calendar'; section = null; dlg.close();
+    me = id; viewing = null; partner = null; tab = 'calendar'; section = null; dlg.close();
     S = { profile:{}, people:{}, friends:[], plans:[], wishes:[], places:[], photos:{} };
     if (me) { await load(); render(); } else authScreen();
   }));
+  if (linkFailed) setTimeout(() => toast('Ссылка из письма устарела. Запроси новую'), 500);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
   setInterval(() => { if (!document.hidden) refresh(); }, 30000);
 }
@@ -34,8 +42,8 @@ if (SUPABASE_URL.includes('ВСТАВЬ')) {
 async function refresh() {
   // не перерисовываем, пока человек что-то вводит или выбрал фото
   const busy = () => dlg.open || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || tab === 'profile';
-  if (!me || busy()) return;
-  await load(); if (!busy()) render();
+  if (!me || recovery || busy()) return;
+  await load(); if (!recovery && !busy()) render();
 }
 
 async function load() {
@@ -62,7 +70,7 @@ function authScreen() {
   <label>Почта<input name="email" type="email" required autocomplete="email"></label>
   <label>Пароль<input name="password" type="password" minlength="6" required autocomplete="${signup ? 'new' : 'current'}-password"></label>
   <button class="main" style="width:100%">${signup ? 'Создать аккаунт' : 'Войти'}</button></form>
-  <div class="center"><button class="plain" data-act="switch">${signup ? 'Уже есть аккаунт? Войти' : 'Нет аккаунта? Зарегистрироваться'}</button></div></div>`;
+  <div class="center">${signup ? '' : '<button class="plain" data-act="forgot">Забыли пароль?</button><br>'}<button class="plain" data-act="switch">${signup ? 'Уже есть аккаунт? Войти' : 'Нет аккаунта? Зарегистрироваться'}</button></div></div>`;
   $('#af').onsubmit = async e => {
     e.preventDefault();
     const f = Object.fromEntries(new FormData(e.target));
@@ -71,6 +79,39 @@ function authScreen() {
       const d = await run(db.auth.signUp({ email:f.email, password:f.password, options:{ data:{ username:f.username.toLowerCase() } } }));
       if (!d.session) toast('Проверь почту и подтверди адрес');
     } else await run(db.auth.signInWithPassword({ email:f.email, password:f.password }));
+  };
+}
+
+function forgotScreen() {
+  app.innerHTML = `<div class="auth"><div class="logo">Двое</div>
+  <form class="card" id="fp"><h2 style="margin-top:0">Восстановление пароля</h2><p class="mute">Напиши почту аккаунта, и мы пришлём ссылку.</p>
+  <label>Почта<input name="email" type="email" required autocomplete="email"></label>
+  <button class="main" style="width:100%">Прислать ссылку</button></form>
+  <div class="center"><button class="plain" data-act="back">‹ Назад ко входу</button></div></div>`;
+  $('#fp').onsubmit = async e => {
+    e.preventDefault();
+    const btn = $('button', e.target); btn.disabled = true;
+    try {
+      await run(db.auth.resetPasswordForEmail(new FormData(e.target).get('email'), { redirectTo: location.origin + location.pathname }));
+      toast('Если такой аккаунт есть, письмо уже в пути. Проверь и «Спам»');
+    } finally { btn.disabled = false; }
+  };
+}
+
+function newPasswordScreen() {
+  dlg.close();
+  app.innerHTML = `<div class="auth"><div class="logo">Двое</div>
+  <form class="card" id="np"><h2 style="margin-top:0">Новый пароль</h2>
+  <label>Придумай пароль<input name="password" type="password" minlength="6" required autocomplete="new-password"></label>
+  <label>Повтори его<input name="again" type="password" minlength="6" required autocomplete="new-password"></label>
+  <button class="main" style="width:100%">Сохранить</button></form></div>`;
+  $('#np').onsubmit = async e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    if (f.get('password') !== f.get('again')) return toast('Пароли не совпадают');
+    await run(db.auth.updateUser({ password: f.get('password') }));
+    recovery = false; history.replaceState(null, '', location.pathname);
+    tab = 'calendar'; await load(); render(); toast('Пароль изменён');
   };
 }
 
@@ -87,12 +128,12 @@ const planCard = p => `<div class="card item row ${p.done ? 'done' : ''}">
   <div class="mute">${human(p.date)}${p.time ? ' · ' + p.time.slice(0,5) : ''}${p.remind_at ? ' · с напоминанием' : ''}</div>
   ${p.note ? `<div style="white-space:pre-line">${esc(p.note)}</div>` : ''}${shareTag(p)}</div></div>`;
 
-const wishCard = w => `<div class="card item ${w.done ? 'done' : ''}">
+const wishCard = w => { const mine = w.owner_id === me || shared(w); return `<div class="card item ${w.done ? 'done' : ''}">
   ${S.photos[w.photo_path] ? `<img class="photo" src="${esc(S.photos[w.photo_path].url)}" alt="">` : ''}
-  <button class="title" data-act="wish" data-id="${w.id}">${esc(w.title)}</button>
+  ${mine ? `<button class="title" data-act="wish" data-id="${w.id}">${esc(w.title)}</button>` : `<div class="title" style="cursor:default">${esc(w.title)}</div>`}
   ${w.note ? `<div class="mute">${esc(w.note)}</div>` : ''}
   ${/^https?:\/\//i.test(w.link || '') ? `<div><a href="${esc(w.link)}" target="_blank" rel="noopener noreferrer">Открыть ссылку ↗</a></div>` : ''}
-  ${shareTag(w)}<label class="row"><input type="checkbox" data-done="wishes" data-id="${w.id}" ${w.done ? 'checked' : ''}>исполнено</label></div>`;
+  ${shareTag(w)}${mine ? `<label class="row"><input type="checkbox" data-done="wishes" data-id="${w.id}" ${w.done ? 'checked' : ''}>исполнено</label>` : w.done ? '<div class="mute">уже исполнено</div>' : ''}</div>`; };
 
 const placeCard = x => `<div class="card item ${x.done ? 'done' : ''}">
   <button class="title" data-act="place" data-id="${x.id}">${esc(x.title)}</button>
@@ -162,16 +203,39 @@ function together() {
   <h2>Общие места и мероприятия</h2><div class="grid">${list(S.places.filter(mine), placeCard, 'Поделитесь местом из вкладок «Куда сходить» или «Мероприятия»')}</div>`;
 }
 
-const person = (f, buttons) => `<div class="card row">${ava(S.people[other(f)])}<div class="grow"><b>${esc(name(other(f)))}</b><div class="mute">@${esc(S.people[other(f)]?.username)}</div>${f.status === 'accepted' ? `<div>${esc(S.people[other(f)]?.bio)}</div>` : ''}</div>${buttons}</div>`;
+const person = (f, buttons) => {
+  const id = other(f), inner = `${ava(S.people[id])}<div style="text-align:left"><b>${esc(name(id))}</b><div class="mute">@${esc(S.people[id]?.username)}</div></div>`;
+  // в профиль можно зайти только к принятым друзьям
+  return `<div class="card row">${f.status === 'accepted'
+    ? `<button class="plain row grow" data-act="view" data-id="${id}" style="padding:0;border-radius:14px;color:inherit">${inner}<span style="margin-left:auto;font-size:24px">›</span></button>`
+    : `<div class="row grow">${inner}</div>`}${buttons}</div>`;
+};
+
+function friendProfile(f) {
+  const id = other(f), p = S.people[id] || {};
+  const together = x => shared(x) && [x.owner_id, x.shared_with].includes(id);
+  const part = (title, items, fn, grid) => items.length ? `<h2>${title}</h2>${grid ? '<div class="grid">' : ''}${items.map(fn).join('')}${grid ? '</div>' : ''}` : '';
+  const plans = S.plans.filter(together), places = S.places.filter(together);
+  // все его хотелки, если он их открыл, иначе только общие
+  const wishes = S.wishes.filter(x => together(x) || (p.wishes_public && x.owner_id === id));
+  return `<button class="back" data-act="view" data-id="">‹ Друзья</button>
+  <div class="card center">${ava(p, 'big')}<h1>${esc(name(id))}</h1><p class="mute">@${esc(p.username)}</p>
+  <p style="white-space:pre-line;overflow-wrap:anywhere">${esc(p.bio) || '<span class="mute">Пока ничего о себе не рассказано</span>'}</p></div>
+  ${part('Общие планы', plans, planCard)}${part(p.wishes_public ? 'Хотелки' : 'Общие хотелки', wishes, wishCard, true)}${part('Общие места и маршруты', places, placeCard, true)}
+  ${plans.length + wishes.length + places.length ? '' : '<p class="mute">Вы пока ничем не делились друг с другом.</p>'}
+  <button class="plain" data-act="unfriend" data-id="${f.id}">Удалить из друзей</button>`;
+}
 
 function friends() {
+  const open = S.friends.find(f => f.status === 'accepted' && other(f) === viewing);
+  if (open) return friendProfile(open);
   const inc = S.friends.filter(f => f.status === 'pending' && f.to_id === me);
   const out = S.friends.filter(f => f.status === 'pending' && f.from_id === me);
   const ok = S.friends.filter(f => f.status === 'accepted');
   return `<h1>Друзья</h1><form class="row" id="find"><input name="u" placeholder="username друга" required autocapitalize="off"><button class="main">Добавить</button></form>
   ${inc.length ? '<h2>Заявки тебе</h2>' + inc.map(f => person(f, `<button data-act="accept" data-id="${f.id}">Принять</button><button class="plain" data-act="unfriend" data-id="${f.id}" aria-label="Отклонить">✕</button>`)).join('') : ''}
   ${out.length ? '<h2>Ждём ответа</h2>' + out.map(f => person(f, `<button class="plain" data-act="unfriend" data-id="${f.id}">Отменить</button>`)).join('') : ''}
-  <h2>Мои друзья</h2>${list(ok, f => person(f, `<button class="plain" data-act="unfriend" data-id="${f.id}">Удалить</button>`), 'Пока никого. Попроси друга прислать свой username.')}`;
+  <h2>Мои друзья</h2>${list(ok, f => person(f, ''), 'Пока никого. Попроси друга прислать свой username.')}`;
 }
 
 function profile() {
@@ -180,6 +244,7 @@ function profile() {
   <label>Аватарка<input type="file" name="avatar" accept="image/*"></label>
   <label>Ник<input name="nick" maxlength="40" value="${esc(p.nick)}"></label>
   <label>О себе<textarea name="bio" maxlength="300" rows="3">${esc(p.bio)}</textarea></label>
+  <label class="row"><input type="checkbox" name="wishes_public" ${p.wishes_public ? 'checked' : ''}>Показывать мои хотелки друзьям</label>
   <button class="main">Сохранить</button></form>
   <button class="soft" data-act="push">Включить уведомления</button> <button class="plain" data-act="logout">Выйти</button>`;
 }
@@ -224,6 +289,8 @@ async function upload(bucket, file) {
 async function saveProfile(e) {
   e.preventDefault();
   const f = new FormData(e.target), row = { nick: f.get('nick').trim(), bio: f.get('bio').trim() };
+  // пока колонки в базе нет, не отправляем её, чтобы профиль всё равно сохранялся
+  if ('wishes_public' in S.profile) row.wishes_public = f.has('wishes_public');
   if (f.get('avatar')?.size) row.avatar_url = db.storage.from('avatars').getPublicUrl(await upload('avatars', f.get('avatar'))).data.publicUrl;
   await run(db.from('profiles').update(row).eq('id', me));
   await load(); render(); toast('Сохранено');
@@ -317,9 +384,12 @@ document.addEventListener('click', async e => {
   const { act, id } = b.dataset;
   if (act === 'menu') return document.body.classList.toggle('menu');
   if (act === 'tab' || act === 'logout') document.body.classList.remove('menu');
+  if (act === 'forgot') return forgotScreen();
+  if (act === 'back') { signup = false; return authScreen(); }
   if (act === 'switch') { signup = !signup; return authScreen(); }
   if (act === 'plan' || act === 'wish' || act === 'place') return edit(act, id);
   if (act === 'toplan') return toPlan(id);
+  if (act === 'view') { viewing = id || null; scrollTo(0, 0); }
   if (act === 'section') section = b.dataset.section || null;
   if (act === 'push') return enablePush().catch(err => toast('Не получилось: ' + err.message));
   if (act === 'logout') {
@@ -327,7 +397,7 @@ document.addEventListener('click', async e => {
     if (sub) { await db.from('push_subscriptions').delete().eq('endpoint', sub.endpoint); await sub.unsubscribe(); }
     return db.auth.signOut();
   }
-  if (act === 'tab') { tab = b.dataset.tab; section = null; await load(); }
+  if (act === 'tab') { tab = b.dataset.tab; section = null; viewing = null; await load(); }
   if (act === 'day') day = b.dataset.day;
   if (act === 'month') month = new Date(month.getFullYear(), month.getMonth() + Number(b.dataset.step), 1);
   if (act === 'accept') { await run(db.from('friendships').update({ status:'accepted' }).eq('id', id)); await load(); }
