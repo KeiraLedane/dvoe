@@ -88,11 +88,11 @@ nav button{font-weight:900;font-size:19px}h1,h2,h3,.brand,.logo{-webkit-text-str
 .submenu button{display:flex;justify-content:space-between;align-items:center;background:none;color:#333b17;text-align:left;padding:18px;border-radius:16px;font-size:19px;font-weight:900}
 .submenu button:hover,.submenu button:active{background:#fffaf0}
 .back{background:none;padding:6px 0;color:var(--mute)}.wrap h2{margin-top:4px}
-.sub{display:flex;background:#ffdbe5;border-radius:999px;padding:4px;margin-bottom:14px}.sub button{flex:1;background:none}.sub button.on{background:#fffaf0}
-.msg{width:fit-content;max-width:86%;padding:10px 14px;border-radius:18px;margin:8px 0;white-space:pre-line;overflow-wrap:anywhere}
-.msg.ai{background:#fff;border:2px solid #f6ccd8;border-bottom-left-radius:4px}.msg.me{background:var(--pist);margin-left:auto;border-bottom-right-radius:4px}
-.opt{white-space:normal;margin-top:8px;padding-top:8px;border-top:2px dashed #f6ccd8}.opt a{color:#b8476f;font-weight:800;font-size:14px}.opt button{background:var(--peach);padding:6px 12px;font-size:13px;margin-top:6px}
-.chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.chips button{background:#fff;border:2px solid var(--pist);font-size:13px;padding:5px 12px}
-.send{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:#fffaf0;z-index:1}
-.send button{background:var(--leaf)}.wrap:has(.send){padding-bottom:110px}
-@media(min-width:760px){.send{left:240px}}
+/* маршруты */
+.grid.routes{grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}
+.way{list-style:none;margin:10px 0;padding:0;counter-reset:p}
+.way li{counter-increment:p;position:relative;display:flex;gap:10px;align-items:flex-start;padding-bottom:12px}
+.way li::before{content:counter(p);flex:none;width:26px;height:26px;border-radius:50%;background:var(--peach);color:#3b2030;font-weight:800;font-size:13px;display:grid;place-items:center;z-index:1}
+.way li:not(:last-child)::after{content:'';position:absolute;left:12px;top:26px;bottom:0;border-left:2px dashed var(--peach2)}
+.way a{color:var(--ink);padding-top:2px;text-decoration:none;font-weight:600}
+.point{margin:6px 0}.point input{flex:1;min-width:0}

@@ -10,10 +10,9 @@ const human = s => new Date(s + 'T12:00').toLocaleDateString('ru-RU', { day:'num
 const toast = m => { const t = $('#toast'); (dlg.open ? dlg : document.body).append(t); t.textContent = m; t.style.display = 'block'; clearTimeout(t.h); t.h = setTimeout(() => t.style.display = 'none', 4000); };
 const run = async q => { const { data, error } = await q; if (error) { toast('Не получилось: ' + error.message); throw error; } return data; };
 
-let db, me, tab = 'calendar', month = new Date(), day = iso(new Date()), partner = null, signup = false, section = null, sub = 'mine', draft = '', waiting = false;
-const SECTIONS = { food:'Вкусно покушать', walk:'Атмосферно погулять' };
-const CHAT_FN = 'chat'; // имя функции в Supabase
-let chats = { food:[], walk:[] };
+let db, me, tab = 'calendar', month = new Date(), day = iso(new Date()), partner = null, signup = false, section = null;
+const SECTIONS = { food:'Вкусно покушать', walk:'Маршруты' };
+const points = x => String(x.route || '').split('\n').map(s => s.trim()).filter(Boolean);
 let S = { profile:{}, people:{}, friends:[], plans:[], wishes:[], places:[], photos:{} };
 
 if (SUPABASE_URL.includes('ВСТАВЬ')) {
@@ -24,7 +23,7 @@ if (SUPABASE_URL.includes('ВСТАВЬ')) {
   db.auth.onAuthStateChange((_e, session) => setTimeout(async () => {
     const id = session?.user.id;
     if (id === me && app.innerHTML) return;
-    me = id; partner = null; tab = 'calendar'; section = null; draft = ''; chats = { food:[], walk:[] }; dlg.close();
+    me = id; partner = null; tab = 'calendar'; section = null; dlg.close();
     S = { profile:{}, people:{}, friends:[], plans:[], wishes:[], places:[], photos:{} };
     if (me) { await load(); render(); } else authScreen();
   }));
@@ -34,7 +33,7 @@ if (SUPABASE_URL.includes('ВСТАВЬ')) {
 
 async function refresh() {
   // не перерисовываем, пока человек что-то вводит или выбрал фото
-  const busy = () => dlg.open || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || tab === 'profile' || (tab === 'places' && sub === 'chat');
+  const busy = () => dlg.open || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || tab === 'profile';
   if (!me || busy()) return;
   await load(); if (!busy()) render();
 }
@@ -100,7 +99,8 @@ const placeCard = x => `<div class="card item ${x.done ? 'done' : ''}">
   ${x.date ? `<div class="mute">${human(x.date)}${x.time ? ' · ' + x.time.slice(0,5) : ''}</div>` : ''}
   ${x.address ? `<div><a href="https://yandex.ru/maps/?text=${encodeURIComponent(x.address)}" target="_blank" rel="noopener noreferrer">${esc(x.address)}</a></div>` : ''}
   ${x.price ? `<div>Стоимость: ${esc(x.price)}</div>` : ''}
-  ${x.route ? `<div style="white-space:pre-line">Маршрут:\n${esc(x.route)}</div>` : ''}
+  ${points(x).length ? `<ol class="way">${points(x).map(s => `<li><a href="https://yandex.ru/maps/?text=${encodeURIComponent(s)}" target="_blank" rel="noopener noreferrer">${esc(s)}</a></li>`).join('')}</ol>` : ''}
+  ${points(x).length > 1 ? `<div><a href="https://www.google.com/maps/dir/${points(x).map(encodeURIComponent).join('/')}" target="_blank" rel="noopener noreferrer">Весь маршрут на карте ↗</a></div>` : ''}
   ${x.note ? `<div class="mute">${esc(x.note)}</div>` : ''}
   ${/^https?:\/\//i.test(x.link || '') ? `<div><a href="${esc(x.link)}" target="_blank" rel="noopener noreferrer">Открыть ссылку ↗</a></div>` : ''}
   ${shareTag(x)}<div style="margin-top:8px"><button class="soft" data-act="toplan" data-id="${x.id}">Добавить в планы</button></div>
@@ -144,55 +144,11 @@ function events() {
 
 function places() {
   if (!section) return `<h1>Куда сходить</h1><div class="submenu">${Object.entries(SECTIONS).map(([k,n]) => `<button data-act="section" data-section="${k}">${n}<span>›</span></button>`).join('')}</div>`;
-  const head = `<button class="back" data-act="section" data-section="">‹ Куда сходить</button><h2>${SECTIONS[section]}</h2>
-  <div class="sub">${[['mine','Мои места'],['chat','Чатик']].map(([k,n]) => `<button class="${k === sub ? 'on' : ''}" data-act="sub" data-sub="${k}" aria-pressed="${k === sub}">${n}</button>`).join('')}</div>`;
-  if (sub === 'chat') return head + chatView();
-  // старые записи из «Эстетичных локаций» показываем в прогулках
+  // старые записи из «Эстетичных локаций» показываем в маршрутах
   const items = S.places.filter(x => x.kind === section || (section === 'walk' && x.kind === 'look'));
-  return `${head}<button class="main" data-act="place">+ Место</button><div class="grid" style="margin-top:14px">${list(items, placeCard, 'Здесь пока пусто')}</div>`;
-}
-
-function chatView() {
-  const hello = section === 'food' ? 'Привет! Подскажу, где вкусно поесть. В каком ты городе и чего хочется?' : 'Привет! Придумаю прогулку. Где гуляем и какое настроение?';
-  const msgs = chats[section].map((m, i) => m.role === 'user' ? `<div class="msg me">${esc(m.text)}</div>`
-    : `<div class="msg ai">${esc(m.text)}${(m.options || []).map((o, j) => `<div class="opt"><b>${esc(o.title)}</b>
-      <div class="mute">${[o.address, o.price, o.route && 'Маршрут: ' + o.route, o.note].filter(Boolean).map(esc).join('<br>')}</div>
-      <a href="https://yandex.ru/maps/?text=${encodeURIComponent(o.title + ' ' + o.address)}" target="_blank" rel="noopener noreferrer">Проверить на карте ↗</a><br>
-      <button data-act="keep" data-i="${i}" data-j="${j}" ${o.saved ? 'disabled' : ''}>${o.saved ? 'Сохранено' : 'Сохранить в мои места'}</button></div>`).join('')}</div>`).join('');
-  return `<div class="msg ai">${hello}</div>
-  ${section === 'walk' ? `<div class="chips">${['Романтично','Красивые виды','Бесплатно'].map(c => `<button data-act="chip">${c}</button>`).join('')}</div>` : ''}
-  ${msgs}${waiting ? '<div class="msg ai">Думаю…</div>' : ''}
-  <p class="mute">Нейросеть может ошибаться: проверяй адрес и цену.</p>
-  <form class="send" id="chat"><input name="q" maxlength="500" placeholder="Напиши, чего хочется…" value="${esc(draft)}" autocomplete="off"><button ${waiting ? 'disabled' : ''}>Отправить</button></form>`;
-}
-
-async function ask(text) {
-  text = text.trim();
-  if (!text || waiting) return;
-  const kind = section, log = chats[kind];
-  log.push({ role:'user', text });
-  draft = ''; waiting = true; render(); scrollTo(0, document.body.scrollHeight);
-  const messages = log.filter(m => !m.failed).map(m => ({ role:m.role, content: m.text + (m.options?.length ? ' Варианты: ' + m.options.map(o => o.title).join(', ') : '') }));
-  let answer;
-  try {
-    const { data, error } = await db.functions.invoke(CHAT_FN, { body:{ kind, messages } });
-    if (error) throw new Error((await error.context?.json?.().catch(() => null))?.error || error.message);
-    answer = { role:'assistant', text:data.reply, options:data.options };
-  } catch (err) {
-    answer = { role:'assistant', text:'Не получилось ответить: ' + err.message, failed:true };
-  }
-  log.push(answer); waiting = false;
-  if (me && tab === 'places') { render(); scrollTo(0, document.body.scrollHeight); }
-}
-
-async function keep(i, j) {
-  const o = chats[section][i].options[j];
-  if (o.saved) return;
-  o.saved = true;
-  const { title, address, price, route, note } = o;
-  try { await run(db.from('places').insert({ kind:section, title, address, price, route, note })); }
-  catch (err) { o.saved = false; throw err; }
-  toast('Сохранено в мои места'); await load(); render();
+  return `<button class="back" data-act="section" data-section="">‹ Куда сходить</button><h2>${SECTIONS[section]}</h2>
+  <button class="main" data-act="place">+ ${section === 'walk' ? 'Маршрут' : 'Место'}</button>
+  <div class="grid ${section === 'walk' ? 'routes' : ''}" style="margin-top:14px">${list(items, placeCard, section === 'walk' ? 'Маршрутов пока нет. Собери первую прогулку по точкам!' : 'Здесь пока пусто')}</div>`;
 }
 
 function together() {
@@ -239,10 +195,6 @@ function render() {
   if ($('#partner')) $('#partner').onchange = e => { partner = e.target.value; render(); };
   if ($('#find')) $('#find').onsubmit = addFriend;
   if ($('#pf')) $('#pf').onsubmit = saveProfile;
-  if ($('#chat')) {
-    $('#chat input').oninput = e => draft = e.target.value;
-    $('#chat').onsubmit = e => { e.preventDefault(); ask(draft); };
-  }
 }
 
 async function addFriend(e) {
@@ -285,6 +237,8 @@ function toPlan(id) {
   edit('plan', null, { owner_id:me, title:x.title, note, date:x.date || iso(new Date()), time:x.time, shared_with:friend });
 }
 
+const pointInput = (v = '') => `<div class="row point"><input name="point" maxlength="120" value="${esc(v)}" placeholder="Например: Москва, Парк Горького" aria-label="Точка маршрута"><button type="button" class="plain" value="unpoint" aria-label="Убрать точку">✕</button></div>`;
+
 function edit(kind, id, preset) {
   const table = { plan:'plans', wish:'wishes', place:'places' }[kind];
   const found = S[table].find(i => i.id === id);
@@ -294,14 +248,14 @@ function edit(kind, id, preset) {
   const lead = x.remind_at ? Math.round((new Date(`${x.date}T${x.time || '09:00'}`) - new Date(x.remind_at)) / 60000) : '';
   const opts = [['','Без напоминания'],[0,'В момент события'],[10,'За 10 минут'],[60,'За час'],[1440,'За день']];
   if (lead !== '' && !opts.some(o => o[0] === lead)) opts.push([lead, `За ${lead} мин`]);
-  dlg.innerHTML = `<form><h3>${id ? 'Изменить' : { plan:'Новый план', wish:'Новая хотелка', place: placeKind === 'event' ? 'Новое мероприятие' : 'Новое место' }[kind]}</h3>
+  dlg.innerHTML = `<form><h3>${id ? 'Изменить' : { plan:'Новый план', wish:'Новая хотелка', place: placeKind === 'event' ? 'Новое мероприятие' : placeKind === 'walk' ? 'Новый маршрут' : 'Новое место' }[kind]}</h3>
   <label>Название<input name="title" required maxlength="120" value="${esc(x.title)}"></label>
   ${kind === 'plan' ? `<div class="row"><label class="grow">Дата<input type="date" name="date" required value="${x.date}"></label><label class="grow">Время<input type="time" name="time" value="${x.time?.slice(0,5) || ''}"></label></div>
   <label>Напоминание (без времени отсчёт от 09:00)<select name="lead">${opts.map(([v,t]) => `<option value="${v}" ${v === lead ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`
-  : kind === 'place' ? `<label>Адрес<input name="address" maxlength="300" value="${esc(x.address)}"></label>
+  : kind === 'place' ? `${placeKind === 'walk' ? '' : `<label>Адрес<input name="address" maxlength="300" value="${esc(x.address)}"></label>`}
   <label>Стоимость (если есть)<input name="price" maxlength="60" value="${esc(x.price)}"></label>
   ${placeKind === 'event' ? `<div class="row"><label class="grow">Дата<input type="date" name="date" value="${x.date || ''}"></label><label class="grow">Время<input type="time" name="time" value="${x.time?.slice(0,5) || ''}"></label></div>` : ''}
-  ${placeKind === 'walk' ? `<label>Маршрут (по пунктам)<textarea name="route" rows="3">${esc(x.route)}</textarea></label>` : ''}
+  ${placeKind === 'walk' ? `<label>Точки маршрута по порядку (лучше с городом)</label><div id="points">${[...points(x), ...Array(Math.max(0, 2 - points(x).length)).fill('')].map(pointInput).join('')}</div><button type="button" class="soft" value="point">+ Точка</button>` : ''}
   <label>Ссылка (если есть)<input name="link" type="url" placeholder="https://" value="${esc(x.link)}"></label>`
   : `<label>Ссылка (если есть)<input name="link" type="url" placeholder="https://" value="${esc(x.link)}"></label><label>Фото<input type="file" name="photo" accept="image/*"></label>`}
   <label>Заметка<textarea name="note" rows="2">${esc(x.note)}</textarea></label>
@@ -309,6 +263,10 @@ function edit(kind, id, preset) {
   <div class="row"><button class="main">Сохранить</button><button type="button" class="plain" value="close">Отмена</button><span class="grow"></span>${id && own ? '<button type="button" class="plain" value="del">Удалить</button>' : ''}</div></form>`;
   const form = $('form', dlg);
   $('[value=close]', dlg).onclick = () => dlg.close();
+  if ($('[value=point]', dlg)) {
+    $('[value=point]', dlg).onclick = () => { $('#points', dlg).insertAdjacentHTML('beforeend', pointInput()); $('#points .point:last-child input', dlg).focus(); };
+    $('#points', dlg).onclick = e => { if (e.target.value === 'unpoint') e.target.closest('.point').remove(); };
+  }
   if ($('[value=del]', dlg)) $('[value=del]', dlg).onclick = async () => {
     if (!confirm('Удалить?')) return;
     await run(db.from(table).delete().eq('id', id)); dlg.close(); await load(); render();
@@ -331,8 +289,8 @@ function edit(kind, id, preset) {
         if (kind === 'wish' && f.get('photo')?.size) row.photo_path = await upload('wishes', f.get('photo'));
         if (kind === 'place') {
           row.kind = placeKind;
-          row.address = f.get('address').trim(); row.price = f.get('price').trim();
-          if (f.has('route')) row.route = f.get('route').trim();
+          if (f.has('address')) row.address = f.get('address').trim(); row.price = f.get('price').trim();
+          if (placeKind === 'walk') row.route = f.getAll('point').map(s => s.trim()).filter(Boolean).join('\n');
           if (f.has('date')) { row.date = f.get('date') || null; row.time = f.get('time') || null; }
         }
       }
@@ -362,10 +320,7 @@ document.addEventListener('click', async e => {
   if (act === 'switch') { signup = !signup; return authScreen(); }
   if (act === 'plan' || act === 'wish' || act === 'place') return edit(act, id);
   if (act === 'toplan') return toPlan(id);
-  if (act === 'section') { section = b.dataset.section || null; sub = 'mine'; draft = ''; }
-  if (act === 'sub') sub = b.dataset.sub;
-  if (act === 'chip') return ask(b.textContent);
-  if (act === 'keep') return keep(+b.dataset.i, +b.dataset.j);
+  if (act === 'section') section = b.dataset.section || null;
   if (act === 'push') return enablePush().catch(err => toast('Не получилось: ' + err.message));
   if (act === 'logout') {
     const sub = await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription();
